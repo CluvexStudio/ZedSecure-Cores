@@ -1,5 +1,5 @@
-vendor/AndroidLibXrayLite       https://github.com/CluvexStudio/AndroidLibXrayLite.git    675ee5136998e302c7193e11a6a8a249b5b0a6d6
-vendor/xray-core                https://github.com/CluvexStudio/Xray-core.git             1b464f570c1a9e1a6c074c9d7ece8270e35de836
+vendor/AndroidLibXrayLite       https://github.com/CluvexStudio/AndroidLibXrayLite.git    07a72b670251adb4138ff856c560a124ad0032fe
+vendor/xray-core                https://github.com/CluvexStudio/Xray-core.git             9723e1a29a68a353c2657f31e401babf9a65077f
 vendor/qpack-patched            https://github.com/CluvexStudio/qpack.git                 9442fc625d9485b450bc7f4c0e314b3648a0c4d4
 reference/psiphon-tunnel-core   https://github.com/CluvexStudio/psiphon-tunnel-core.git   83aa73b9b982e7421e00117f5b0c5aceb5dda452
 reference/sing-openvpn          https://github.com/CluvexStudio/sing-openvpn.git          882c5c0d116f9cd36032241ce5a5b067a1df4495
