@@ -7,6 +7,8 @@ on:
     paths:
       - scripts/build-tor-android.sh
       - scripts/build-tor-linux.sh
+      - scripts/conjure-src.sh
+      - scripts/vulncheck.sh
       - patches/tor-fake-sni.patch
       - .github/workflows/tor.yml
 
@@ -19,9 +21,17 @@ concurrency:
 
 env:
   DESKTOP_BUNDLE: "16.0.3"
-  SNOWFLAKE: "v2.14.1"
+  SNOWFLAKE: "v2.15.4"
   CONJURE: "v0.0.0-20260113185639-0090962226b8"
-  LYREBIRD: "v0.0.0-20260115133752-0b10edbb61e0"
+  CONJURE_DEPS: >-
+    github.com/refraction-networking/utls@v1.8.2
+    github.com/andybalholm/brotli@v1.3.0
+    github.com/klauspost/compress@v1.20.5
+    golang.org/x/crypto@v0.60.0
+    golang.org/x/net@v0.63.0
+    golang.org/x/text@v0.44.0
+  LYREBIRD: "v0.0.0-20261201155143-0332f937b740"
+  GOVULNCHECK: "v1.10.0"
 
 jobs:
   android:
@@ -29,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
-        with: { go-version: "1.24", cache: false }
+        with: { go-version: "1.27", cache: false }
 
       - name: Tor with fake SNI, from the release and our patch
         run: |
@@ -49,7 +59,7 @@ jobs:
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           src() { go mod download -json "$1@$2" | python3 -c 'import sys, json; print(json.load(sys.stdin)["Dir"])'; }
           LYREBIRD_DIR=$(src gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird "$LYREBIRD")
-          CONJURE_DIR=$(src gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/conjure "$CONJURE")
+          CONJURE_DIR=$(bash scripts/conjure-src.sh "$RUNNER_TEMP/conjure")
           SNOWFLAKE_DIR=$(src gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/snowflake/v2 "$SNOWFLAKE")
           [ -d "$LYREBIRD_DIR/cmd/lyrebird" ] && [ -d "$CONJURE_DIR/client" ] && [ -d "$SNOWFLAKE_DIR/client" ] || { echo "::error::a transport did not come through the Go module proxy"; exit 1; }
           for triple in "arm64:arm64-v8a:aarch64-linux-android24-clang" \
@@ -62,6 +72,9 @@ jobs:
             ( cd "$CONJURE_DIR" && go build -trimpath -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o "$GITHUB_WORKSPACE/out/$abi/libconjure.so" ./client )
             ( cd "$SNOWFLAKE_DIR" && go build -trimpath -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o "$GITHUB_WORKSPACE/out/$abi/libsnowflake.so" ./client )
           done
+
+      - name: No known vulnerabilities in the transports
+        run: bash scripts/vulncheck.sh out/*/libobfs4proxy.so out/*/libconjure.so out/*/libsnowflake.so
 
       - name: One zip per ABI
         run: |
@@ -82,24 +95,38 @@ jobs:
   desktop:
     runs-on: ubuntu-24.04
     steps:
-      - name: Tor, lyrebird and Conjure from the official desktop bundles
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: "1.27", cache: false }
+      - name: Tor from the official desktop bundles, lyrebird and Conjure built here
         run: |
           set -e
-          mkdir -p dist
-          for pair in "linux-x86_64 tor-linux" "windows-x86_64 tor-windows" \
-                      "macos-aarch64 tor-macos-arm64" "macos-x86_64 tor-macos-x86_64"; do
-            set -- $pair
+          src() { go mod download -json "$1@$2" | python3 -c 'import sys, json; print(json.load(sys.stdin)["Dir"])'; }
+          LYREBIRD_DIR=$(src gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird "$LYREBIRD")
+          CONJURE_DIR=$(bash scripts/conjure-src.sh "$RUNNER_TEMP/conjure")
+          for entry in "linux-x86_64 tor-linux linux amd64" "windows-x86_64 tor-windows windows amd64" \
+                     "macos-aarch64 tor-macos-arm64 darwin arm64" "macos-x86_64 tor-macos-x86_64 darwin amd64"; do
+            set -- $entry
+            ext=; [ "$3" = windows ] && ext=.exe
             rm -rf teb "$2" && mkdir teb "$2" "$2/pt"
             curl -fsSL --retry 3 "https://archive.torproject.org/tor-package-archive/torbrowser/${DESKTOP_BUNDLE}/tor-expert-bundle-$1-${DESKTOP_BUNDLE}.tar.gz" | tar -xz -C teb
             find teb/tor -maxdepth 1 -type f -exec cp {} "$2/" \;
-            for pt in lyrebird lyrebird.exe conjure-client conjure-client.exe; do
-              [ -f "teb/tor/pluggable_transports/$pt" ] && cp "teb/tor/pluggable_transports/$pt" "$2/pt/"
-            done
             cp teb/data/geoip teb/data/geoip6 "$2/"
             ls "$2" | grep -q -E '^tor(\.exe)?$' || { echo "::error::$1 has no tor binary"; exit 1; }
-            ls "$2/pt" | grep -q -E '^lyrebird(\.exe)?$' || { echo "::error::$1 has no lyrebird"; exit 1; }
+            ( cd "$LYREBIRD_DIR" && CGO_ENABLED=0 GOOS=$3 GOARCH=$4 go build -trimpath -ldflags="-s -w -checklinkname=0" -o "$GITHUB_WORKSPACE/$2/pt/lyrebird$ext" ./cmd/lyrebird )
+            ( cd "$CONJURE_DIR" && CGO_ENABLED=0 GOOS=$3 GOARCH=$4 go build -trimpath -ldflags="-s -w -checklinkname=0" -o "$GITHUB_WORKSPACE/$2/pt/conjure-client$ext" ./client )
             chmod +x "$2"/* "$2"/pt/* 2>/dev/null || true
-            ( cd "$2" && zip -q -r -X "$GITHUB_WORKSPACE/dist/$2.zip" . )
+          done
+
+      - name: No known vulnerabilities in the transports
+        run: bash scripts/vulncheck.sh tor-*/pt/*
+
+      - name: One zip per platform
+        run: |
+          set -e
+          mkdir -p dist
+          for d in tor-linux tor-windows tor-macos-arm64 tor-macos-x86_64; do
+            ( cd "$d" && zip -q -r -X "$GITHUB_WORKSPACE/dist/$d.zip" . )
           done
           ls -l dist
       - uses: actions/upload-artifact@v7
@@ -110,7 +137,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
-        with: { go-version: "1.24", cache: false }
+        with: { go-version: "1.27", cache: false }
       - name: Tor, lyrebird and Conjure for Linux ARM64, which has no official bundle
         run: |
           set -e
@@ -120,7 +147,7 @@ jobs:
           mkdir -p tor-linux-arm64/pt
           src() { go mod download -json "$1@$2" | python3 -c 'import sys, json; print(json.load(sys.stdin)["Dir"])'; }
           LYREBIRD_DIR=$(src gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird "$LYREBIRD")
-          CONJURE_DIR=$(src gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/conjure "$CONJURE")
+          CONJURE_DIR=$(bash scripts/conjure-src.sh "$RUNNER_TEMP/conjure")
           ( cd "$LYREBIRD_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -checklinkname=0" -o "$GITHUB_WORKSPACE/tor-linux-arm64/pt/lyrebird" ./cmd/lyrebird )
           ( cd "$CONJURE_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -checklinkname=0" -o "$GITHUB_WORKSPACE/tor-linux-arm64/pt/conjure-client" ./client )
           rm -rf teb && mkdir teb
@@ -132,6 +159,7 @@ jobs:
           ./tor-linux-arm64/tor --version
           ldd tor-linux-arm64/tor || true
           chmod +x tor-linux-arm64/tor tor-linux-arm64/pt/*
+          bash scripts/vulncheck.sh tor-linux-arm64/pt/*
           mkdir -p dist
           ( cd tor-linux-arm64 && zip -q -r -X "$GITHUB_WORKSPACE/dist/tor-linux-arm64.zip" . )
           ls -l dist
