@@ -1,0 +1,321 @@
+diff --git a/src/hev-jni.c b/src/hev-jni.c
+index 6639837..9b45d26 100644
+--- a/src/hev-jni.c
++++ b/src/hev-jni.c
+@@ -43,12 +43,39 @@ struct _ThreadData
+     int fd;
+ };
+ 
++typedef struct _FlowGuard FlowGuard;
++
++struct _FlowGuard
++{
++    pthread_t thread;
++    pthread_mutex_t lock;
++    pthread_cond_t asked;
++    pthread_cond_t answered;
++    int running;
++    int pending;
++    int allowed;
++    int proto;
++    int len;
++    int sport;
++    int dport;
++    jbyte src[16];
++    jbyte dst[16];
++};
++
+ static atomic_int is_running;
+ static int thread_joinable;
+ static JavaVM *java_vm;
+ static pthread_t work_thread;
+ static pthread_mutex_t mutex;
+ static pthread_key_t current_jni_env;
++static jclass guard_class;
++static jmethodID guard_enabled;
++static jmethodID guard_allows;
++static FlowGuard guard = {
++    .lock = PTHREAD_MUTEX_INITIALIZER,
++    .asked = PTHREAD_COND_INITIALIZER,
++    .answered = PTHREAD_COND_INITIALIZER,
++};
+ 
+ static jboolean native_start_service (JNIEnv *env, jobject thiz,
+                                       jstring conig_path, jint fd);
+@@ -87,9 +114,21 @@ JNI_OnLoad (JavaVM *vm, void *reserved)
+         return JNI_ERR;
+     res = (*env)->RegisterNatives (env, klass, native_methods,
+                                    N_ELEMENTS (native_methods));
+-    (*env)->DeleteLocalRef (env, klass);
+-    if (res < 0)
++    if (res < 0) {
++        (*env)->DeleteLocalRef (env, klass);
+         return JNI_ERR;
++    }
++
++    guard_enabled = (*env)->GetStaticMethodID (env, klass, "TProxyHasFlowCheck",
++                                               "()Z");
++    if (guard_enabled)
++        guard_allows = (*env)->GetStaticMethodID (env, klass, "TProxyAllowFlow",
++                                                  "(I[BI[BI)Z");
++    if (guard_allows)
++        guard_class = (*env)->NewGlobalRef (env, klass);
++    if ((*env)->ExceptionCheck (env))
++        (*env)->ExceptionClear (env);
++    (*env)->DeleteLocalRef (env, klass);
+ 
+     pthread_key_create (&current_jni_env, detach_current_thread);
+     pthread_mutex_init (&mutex, NULL);
+@@ -112,6 +151,100 @@ thread_handler (void *data)
+     return NULL;
+ }
+ 
++static int
++guard_ask (JNIEnv *env)
++{
++    jbyteArray src;
++    jbyteArray dst = NULL;
++    jboolean ok = JNI_FALSE;
++
++    src = (*env)->NewByteArray (env, guard.len);
++    if (src)
++        dst = (*env)->NewByteArray (env, guard.len);
++    if (dst) {
++        (*env)->SetByteArrayRegion (env, src, 0, guard.len, guard.src);
++        (*env)->SetByteArrayRegion (env, dst, 0, guard.len, guard.dst);
++        ok = (*env)->CallStaticBooleanMethod (env, guard_class, guard_allows,
++                                              guard.proto, src, guard.sport,
++                                              dst, guard.dport);
++    }
++    if ((*env)->ExceptionCheck (env)) {
++        (*env)->ExceptionClear (env);
++        ok = JNI_FALSE;
++    }
++    if (src)
++        (*env)->DeleteLocalRef (env, src);
++    if (dst)
++        (*env)->DeleteLocalRef (env, dst);
++
++    return ok == JNI_TRUE;
++}
++
++static void *
++guard_handler (void *data)
++{
++    JavaVMAttachArgs args = { JNI_VERSION_1_4, "hev-flow-guard", NULL };
++    JNIEnv *env = NULL;
++
++    if ((*java_vm)->AttachCurrentThread (java_vm, &env, &args) == JNI_OK)
++        pthread_setspecific (current_jni_env, env);
++    else
++        env = NULL;
++
++    pthread_mutex_lock (&guard.lock);
++    while (guard.running) {
++        if (!guard.pending) {
++            pthread_cond_wait (&guard.asked, &guard.lock);
++            continue;
++        }
++        guard.allowed = env ? guard_ask (env) : 0;
++        guard.pending = 0;
++        pthread_cond_signal (&guard.answered);
++    }
++    pthread_mutex_unlock (&guard.lock);
++
++    return NULL;
++}
++
++static int
++guard_start (JNIEnv *env)
++{
++    jboolean enabled;
++
++    if (!guard_class)
++        return 0;
++
++    enabled = (*env)->CallStaticBooleanMethod (env, guard_class, guard_enabled);
++    if ((*env)->ExceptionCheck (env)) {
++        (*env)->ExceptionClear (env);
++        return -1;
++    }
++    if (!enabled)
++        return 0;
++
++    guard.pending = 0;
++    guard.running = 1;
++    if (pthread_create (&guard.thread, NULL, guard_handler, NULL) != 0) {
++        guard.running = 0;
++        return -1;
++    }
++
++    return 0;
++}
++
++static void
++guard_stop (void)
++{
++    if (!guard.running)
++        return;
++
++    pthread_mutex_lock (&guard.lock);
++    guard.running = 0;
++    pthread_cond_signal (&guard.asked);
++    pthread_mutex_unlock (&guard.lock);
++    pthread_join (guard.thread, NULL);
++}
++
+ static jboolean
+ native_start_service (JNIEnv *env, jobject thiz, jstring config_path, jint fd)
+ {
+@@ -128,6 +261,7 @@ native_start_service (JNIEnv *env, jobject thiz, jstring config_path, jint fd)
+     if (thread_joinable) {
+         pthread_join (work_thread, NULL);
+         thread_joinable = 0;
++        guard_stop ();
+     }
+ 
+     tdata = malloc (sizeof (ThreadData));
+@@ -147,10 +281,17 @@ native_start_service (JNIEnv *env, jobject thiz, jstring config_path, jint fd)
+         goto exit;
+     }
+ 
++    if (guard_start (env) < 0) {
++        free (tdata->path);
++        free (tdata);
++        goto exit;
++    }
++
+     atomic_store_explicit (&is_running, 1, memory_order_release);
+     res = pthread_create (&work_thread, NULL, thread_handler, tdata);
+     if (res != 0) {
+         atomic_store_explicit (&is_running, 0, memory_order_release);
++        guard_stop ();
+         free (tdata->path);
+         free (tdata);
+         goto exit;
+@@ -176,6 +317,7 @@ native_stop_service (JNIEnv *env, jobject thiz)
+     if (atomic_load_explicit (&is_running, memory_order_acquire))
+         hev_socks5_tunnel_quit ();
+     res = pthread_join (work_thread, NULL);
++    guard_stop ();
+ 
+     thread_joinable = 0;
+     atomic_store_explicit (&is_running, 0, memory_order_release);
+@@ -210,4 +352,30 @@ native_get_stats (JNIEnv *env, jobject thiz)
+     return res;
+ }
+ 
++int
++hev_jni_allow_flow (int proto, const void *src, const void *dst, int len,
++                    int sport, int dport)
++{
++    int allowed;
++
++    if (!guard.running)
++        return 1;
++
++    pthread_mutex_lock (&guard.lock);
++    guard.proto = proto;
++    guard.len = len;
++    guard.sport = sport;
++    guard.dport = dport;
++    memcpy (guard.src, src, len);
++    memcpy (guard.dst, dst, len);
++    guard.pending = 1;
++    pthread_cond_signal (&guard.asked);
++    while (guard.pending)
++        pthread_cond_wait (&guard.answered, &guard.lock);
++    allowed = guard.allowed;
++    pthread_mutex_unlock (&guard.lock);
++
++    return allowed;
++}
++
+ #endif /* ANDROID */
+diff --git a/src/hev-jni.h b/src/hev-jni.h
+index 89090a2..01cd698 100644
+--- a/src/hev-jni.h
++++ b/src/hev-jni.h
+@@ -10,4 +10,11 @@
+ #ifndef __HEV_JNI_H__
+ #define __HEV_JNI_H__
+ 
++#ifdef ANDROID
++int hev_jni_allow_flow (int proto, const void *src, const void *dst, int len,
++                        int sport, int dport);
++#else
++#define hev_jni_allow_flow(proto, src, dst, len, sport, dport) (1)
++#endif
++
+ #endif /* __HEV_JNI_H__ */
+diff --git a/src/hev-socks5-tunnel.c b/src/hev-socks5-tunnel.c
+index 28bfe78..868658f 100644
+--- a/src/hev-socks5-tunnel.c
++++ b/src/hev-socks5-tunnel.c
+@@ -28,6 +28,7 @@
+ #include <hev-task-system.h>
+ #include <hev-memory-allocator.h>
+ 
++#include "hev-jni.h"
+ #include "hev-exec.h"
+ #include "hev-config.h"
+ #include "hev-logger.h"
+@@ -170,6 +171,18 @@ hev_socks5_session_task_entry (void *data)
+     hev_object_unref (HEV_OBJECT (s));
+ }
+ 
++static int
++flow_allowed (int proto, const ip_addr_t *src, u16_t sport,
++              const ip_addr_t *dst, u16_t dport)
++{
++    if (IP_IS_V6 (src))
++        return hev_jni_allow_flow (proto, ip_2_ip6 (src)->addr,
++                                   ip_2_ip6 (dst)->addr, 16, sport, dport);
++
++    return hev_jni_allow_flow (proto, &ip_2_ip4 (src)->addr,
++                               &ip_2_ip4 (dst)->addr, 4, sport, dport);
++}
++
+ static err_t
+ tcp_accept_handler (void *arg, struct tcp_pcb *pcb, err_t err)
+ {
+@@ -184,6 +197,10 @@ tcp_accept_handler (void *arg, struct tcp_pcb *pcb, err_t err)
+     if (!READ_ONCE (run))
+         return ERR_RST;
+ 
++    if (!flow_allowed (IP_PROTO_TCP, &pcb->remote_ip, pcb->remote_port,
++                       &pcb->local_ip, pcb->local_port))
++        return ERR_RST;
++
+     tcp = hev_socks5_session_tcp_new (pcb, &mutex);
+     if (!tcp)
+         return ERR_MEM;
+@@ -234,6 +251,15 @@ exit:
+     udp_remove (pcb);
+ }
+ 
++static void
++drop_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
++                   const ip_addr_t *addr, u16_t port)
++{
++    pbuf_free (p);
++    udp_recv (pcb, NULL, NULL);
++    udp_remove (pcb);
++}
++
+ static void
+ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
+                   const ip_addr_t *addr, u16_t port)
+@@ -259,6 +285,12 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
+         }
+     }
+ 
++    if (!flow_allowed (IP_PROTO_UDP, &pcb->remote_ip, pcb->remote_port, addr,
++                       port)) {
++        udp_recv (pcb, drop_recv_handler, NULL);
++        return;
++    }
++
+     udp = hev_socks5_session_udp_new (pcb, &mutex);
+     if (!udp) {
+         udp_remove (pcb);

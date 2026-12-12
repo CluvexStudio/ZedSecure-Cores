@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/hev.yml
+      - patches/hev-flow-guard.patch
 
 permissions:
   contents: write
@@ -27,6 +28,7 @@ jobs:
         run: |
           set -e
           git clone -q --depth 1 --branch "$HEV" --recursive https://github.com/heiher/hev-socks5-tunnel hev/jni
+          git -C hev/jni apply "$GITHUB_WORKSPACE/patches/hev-flow-guard.patch"
           NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
           "$NDK/ndk-build" -C hev -j"$(nproc)" APP_ABI="arm64-v8a armeabi-v7a x86 x86_64" APP_MODULES=hev-socks5-tunnel APP_PLATFORM=android-24
           mkdir -p dist
@@ -35,6 +37,7 @@ jobs:
             readelf -h "$so" | grep -q 'DYN (Shared object file)' || { echo "::error::$abi: hev is not a shared library"; exit 1; }
             readelf --dyn-syms -W "$so" | grep -qw JNI_OnLoad || { echo "::error::$abi: hev has no JNI_OnLoad"; exit 1; }
             grep -aq 'hev/htproxy/TProxyService' "$so" || { echo "::error::$abi: hev does not bind hev.htproxy.TProxyService"; exit 1; }
+            grep -aq 'TProxyAllowFlow' "$so" && grep -aq 'TProxyHasFlowCheck' "$so" || { echo "::error::$abi: hev was built without the flow guard"; exit 1; }
             if readelf -d "$so" | grep -qE '\(RELR\)|0x0*6fffe000 '; then echo "::error::$abi: hev uses RELR relocations, which Android 7 and 8 cannot load"; exit 1; fi
             ( cd "hev/libs/$abi" && zip -q -X "$GITHUB_WORKSPACE/dist/hev-android-$abi.zip" libhev-socks5-tunnel.so )
           done
