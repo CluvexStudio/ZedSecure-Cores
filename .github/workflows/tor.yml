@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DESKTOP_BUNDLE: "15.0.24"
+  DESKTOP_BUNDLE: "16.0.3"
   SNOWFLAKE: "v2.14.1"
   CONJURE: "v0.0.0-20260113185639-0090962226b8"
   LYREBIRD: "v0.0.0-20260115133752-0b10edbb61e0"

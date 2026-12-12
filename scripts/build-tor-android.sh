@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TOR_VERSION="${TOR_VERSION:-0.4.9.13}"
-OPENSSL_VERSION="${OPENSSL_VERSION:-3.6.5}"
-LIBEVENT_VERSION="${LIBEVENT_VERSION:-2.1.12-stable}"
+TOR_VERSION="${TOR_VERSION:-0.4.9.18}"
+OPENSSL_VERSION="${OPENSSL_VERSION:-3.5.10}"
+LIBEVENT_VERSION="${LIBEVENT_VERSION:-2.1.13-stable}"
 API="${API:-24}"
 ABIS="${ABIS:-arm64-v8a armeabi-v7a x86 x86_64}"
 OUT="${OUT:-$ROOT/out/tor-android}"
