@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/hev.yml
       - patches/hev-flow-guard.patch
+      - patches/hev-2.21-fixes.patch
 
 permissions:
   contents: write
@@ -17,6 +18,7 @@ concurrency:
 
 env:
   HEV: "2.18.0"
+  HEV_ANDROID: "2.20.0"
   HEV_WINDOWS_ARM64: "2.20.0"
 
 jobs:
@@ -27,8 +29,8 @@ jobs:
       - name: hev-socks5-tunnel as the JNI library the Android app loads
         run: |
           set -e
-          git clone -q --depth 1 --branch "$HEV" --recursive https://github.com/heiher/hev-socks5-tunnel hev/jni
-          git -C hev/jni apply "$GITHUB_WORKSPACE/patches/hev-flow-guard.patch"
+          git clone -q --depth 1 --branch "$HEV_ANDROID" --recursive https://github.com/heiher/hev-socks5-tunnel hev/jni
+          git -C hev/jni apply "$GITHUB_WORKSPACE/patches/hev-2.21-fixes.patch" "$GITHUB_WORKSPACE/patches/hev-flow-guard.patch"
           NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
           "$NDK/ndk-build" -C hev -j"$(nproc)" APP_ABI="arm64-v8a armeabi-v7a x86 x86_64" APP_MODULES=hev-socks5-tunnel APP_PLATFORM=android-24
           mkdir -p dist

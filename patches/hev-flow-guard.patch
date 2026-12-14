@@ -249,18 +249,18 @@ index 89090a2..01cd698 100644
 +
  #endif /* __HEV_JNI_H__ */
 diff --git a/src/hev-socks5-tunnel.c b/src/hev-socks5-tunnel.c
-index 28bfe78..868658f 100644
+index 74f0c10..cf35643 100644
 --- a/src/hev-socks5-tunnel.c
 +++ b/src/hev-socks5-tunnel.c
-@@ -28,6 +28,7 @@
+@@ -33,6 +33,7 @@
  #include <hev-task-system.h>
  #include <hev-memory-allocator.h>
  
 +#include "hev-jni.h"
  #include "hev-exec.h"
  #include "hev-config.h"
- #include "hev-logger.h"
-@@ -170,6 +171,18 @@ hev_socks5_session_task_entry (void *data)
+ #include "hev-utils.h"
+@@ -219,6 +220,18 @@ hev_socks5_session_task_entry (void *data)
      hev_object_unref (HEV_OBJECT (s));
  }
  
@@ -276,10 +276,10 @@ index 28bfe78..868658f 100644
 +                               &ip_2_ip4 (dst)->addr, 4, sport, dport);
 +}
 +
- static err_t
- tcp_accept_handler (void *arg, struct tcp_pcb *pcb, err_t err)
+ static void
+ tcp_pcb_set_gso (struct tcp_pcb *pcb)
  {
-@@ -184,6 +197,10 @@ tcp_accept_handler (void *arg, struct tcp_pcb *pcb, err_t err)
+@@ -250,6 +263,10 @@ tcp_accept_handler (void *arg, struct tcp_pcb *pcb, err_t err)
      if (!READ_ONCE (run))
          return ERR_RST;
  
@@ -287,35 +287,19 @@ index 28bfe78..868658f 100644
 +                       &pcb->local_ip, pcb->local_port))
 +        return ERR_RST;
 +
-     tcp = hev_socks5_session_tcp_new (pcb, &mutex);
-     if (!tcp)
-         return ERR_MEM;
-@@ -234,6 +251,15 @@ exit:
-     udp_remove (pcb);
- }
- 
-+static void
-+drop_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
-+                   const ip_addr_t *addr, u16_t port)
-+{
-+    pbuf_free (p);
-+    udp_recv (pcb, NULL, NULL);
-+    udp_remove (pcb);
-+}
-+
- static void
- udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
-                   const ip_addr_t *addr, u16_t port)
-@@ -259,6 +285,12 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
+     /*
+      * The task goes first: the session can't be destroyed here, its destructor
+      * takes the mutex that is held while lwIP calls us.
+@@ -346,6 +363,12 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
          }
      }
  
 +    if (!flow_allowed (IP_PROTO_UDP, &pcb->remote_ip, pcb->remote_port, addr,
 +                       port)) {
-+        udp_recv (pcb, drop_recv_handler, NULL);
++        udp_recv (pcb, udp_drop_handler, NULL);
 +        return;
 +    }
 +
-     udp = hev_socks5_session_udp_new (pcb, &mutex);
-     if (!udp) {
-         udp_remove (pcb);
+     /* As for TCP, the session can't be destroyed here. */
+     stack_size = hev_config_get_misc_task_stack_size ();
+     task = hev_task_new (stack_size);
