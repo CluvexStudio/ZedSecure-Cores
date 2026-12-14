@@ -21,3 +21,5 @@ ts_omit_kube
 ts_omit_aws
 ts_omit_synology
 ts_omit_bird
+with_ikev2
+with_dhcp
