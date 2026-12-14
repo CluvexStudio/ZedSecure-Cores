@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DESKTOP_BUNDLE: "16.0.3"
+  DESKTOP_BUNDLE: "16.0.4"
   SNOWFLAKE: "v2.15.4"
   SNOWFLAKE_DEPS: github.com/pion/dtls/v3@v3.1.16 golang.org/x/net@v0.64.0
   CONJURE: "v0.0.0-20260113185639-0090962226b8"
