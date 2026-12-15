@@ -1,0 +1,130 @@
+name: ios
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the frameworks as a release
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - ios/**
+      - scripts/build-zedcore-ios.sh
+      - scripts/build-tor-ios.sh
+      - scripts/build-hev-ios.sh
+      - .github/workflows/ios.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+env:
+  IOS_VERSION: "15.0"
+  GOMOBILE_VERSION: v0.1.12
+  LYREBIRD: "v0.0.0-20261201155143-0332f937b740"
+  CONJURE: "v0.0.0-20260113185639-0090962226b8"
+  FORCED_DEPS: >-
+    github.com/pion/dtls/v3@v3.1.16
+    golang.org/x/net@v0.64.0
+    github.com/refraction-networking/utls@v1.8.2
+    github.com/andybalholm/brotli@v1.3.0
+    github.com/klauspost/compress@v1.20.5
+    golang.org/x/crypto@v0.60.0
+    golang.org/x/text@v0.44.0
+    filippo.io/keygen@v1.0.0
+
+jobs:
+  zedcore:
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - name: Every engine at its pinned commit
+        run: ./scripts/fetch.sh
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: vendor/AndroidLibXrayLite/go.sum
+      - name: Xray, sing-box, Psiphon, the DNS tunnels and the Tor bridges as Zedcore.xcframework
+        run: ./scripts/build-zedcore-ios.sh
+      - uses: actions/upload-artifact@v7
+        with: { name: ios-zedcore, path: out/ios/Zedcore.xcframework.zip, retention-days: 7 }
+
+  tor:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tor with fake SNI as Tor.xcframework
+        run: ./scripts/build-tor-ios.sh
+      - uses: actions/upload-artifact@v7
+        with: { name: ios-tor, path: out/ios/Tor.xcframework.zip, retention-days: 7 }
+
+  hev-zedscan:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: hev-socks5-tunnel as HevSocks5Tunnel.xcframework
+        run: ./scripts/build-hev-ios.sh
+      - name: The DNS scanner as ZedScan.xcframework
+        working-directory: ios/zedscan
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: ${{ env.IOS_VERSION }}
+        run: |
+          set -e
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          for t in aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo build --release --locked --target "$t"
+            n=$(nm -gU "target/$t/release/libzedscan_ios.a" 2>/dev/null | grep -c ' T _zedscan_' || true)
+            [ "$n" -ge 7 ] || { echo "::error::$t exports $n scanner functions"; exit 1; }
+          done
+          out="$GITHUB_WORKSPACE/out/ios"
+          rm -rf "$out/ZedScan.xcframework"
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/libzedscan_ios.a -headers include \
+            -library target/aarch64-apple-ios-sim/release/libzedscan_ios.a -headers include \
+            -output "$out/ZedScan.xcframework"
+          ( cd "$out" && ditto -c -k --sequesterRsrc --keepParent ZedScan.xcframework ZedScan.xcframework.zip )
+          ls -l "$out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-hev-zedscan
+          path: |
+            out/ios/HevSocks5Tunnel.xcframework.zip
+            out/ios/ZedScan.xcframework.zip
+          retention-days: 7
+
+  check:
+    needs: [zedcore, tor, hev-zedscan]
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - name: Link everything into one iOS binary and run it in the simulator
+        run: |
+          set -e
+          mkdir -p fw
+          for z in dist/*.xcframework.zip; do ditto -x -k "$z" fw; done
+          ls fw
+          ./ios/check/run.sh fw
+
+  publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/publish.sh "ios-r${{ github.run_number }}" dist

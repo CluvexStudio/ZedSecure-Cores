@@ -1,0 +1,20 @@
+[package]
+name = "zedscan-ios"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "zedscan_ios"
+crate-type = ["staticlib"]
+
+[dependencies]
+zedscan = { path = "../../zedscan", default-features = false }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
