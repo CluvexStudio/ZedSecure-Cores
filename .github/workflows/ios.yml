@@ -40,7 +40,7 @@ env:
 
 jobs:
   zedcore:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
@@ -56,7 +56,7 @@ jobs:
         with: { name: ios-zedcore, path: out/ios/Zedcore.xcframework.zip, retention-days: 7 }
 
   tor:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -66,7 +66,7 @@ jobs:
         with: { name: ios-tor, path: out/ios/Tor.xcframework.zip, retention-days: 7 }
 
   hev-zedscan:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7

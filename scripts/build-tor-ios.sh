@@ -31,6 +31,7 @@ slice() {
   cc="$(xcrun --sdk "$sdk" -f clang)"
   flags="-target $target -isysroot $sysroot -O2"
   rm -rf "$build" && mkdir -p "$build" "$prefix"
+  local skip="ac_cv_func_pipe2=no ac_cv_func_accept4=no ac_cv_func_dup3=no ac_cv_func_ppoll=no"
 
   tar -xzf "$WORK/src/openssl.tar.gz" -C "$build"
   (cd "$build/openssl-$OPENSSL_VERSION" &&
@@ -42,7 +43,7 @@ slice() {
   tar -xzf "$WORK/src/libevent.tar.gz" -C "$build"
   (cd "$build/libevent-$LIBEVENT_VERSION" &&
     ./configure --host=arm-apple-darwin --prefix="$prefix" --disable-shared --enable-static --disable-openssl \
-      --disable-samples --disable-libevent-regress --disable-debug-mode \
+      --disable-samples --disable-libevent-regress --disable-debug-mode $skip \
       CC="$cc" CFLAGS="$flags" LDFLAGS="-target $target -isysroot $sysroot" > "$build/libevent.log" 2>&1 &&
     make -j"$JOBS" >> "$build/libevent.log" 2>&1 &&
     make install >> "$build/libevent.log" 2>&1) || { tail -40 "$build/libevent.log"; exit 1; }
@@ -56,7 +57,7 @@ slice() {
       --enable-static-openssl --with-openssl-dir="$prefix" \
       --disable-asciidoc --disable-manpage --disable-html-manual --disable-unittests \
       --disable-tool-name-check --disable-module-relay --disable-module-dirauth \
-      --disable-lzma --disable-zstd --disable-seccomp --disable-libscrypt --disable-linker-hardening \
+      --disable-lzma --disable-zstd --disable-seccomp --disable-libscrypt --disable-linker-hardening $skip \
       CC="$cc" CFLAGS="$flags" LDFLAGS="-target $target -isysroot $sysroot" >> "$build/tor.log" 2>&1 &&
     make -j"$JOBS" libtor.a >> "$build/tor.log" 2>&1) || { tail -60 "$build/tor.log"; exit 1; }
 
