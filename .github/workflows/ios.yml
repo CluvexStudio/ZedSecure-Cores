@@ -18,6 +18,7 @@ on:
       - scripts/build-zedcore-ios.sh
       - scripts/build-tor-ios.sh
       - scripts/build-hev-ios.sh
+      - scripts/build-zedscan-ios.sh
       - .github/workflows/ios.yml
 
 permissions:
@@ -81,25 +82,7 @@ jobs:
       - name: hev-socks5-tunnel as HevSocks5Tunnel.xcframework
         run: ./scripts/build-hev-ios.sh
       - name: The DNS scanner as ZedScan.xcframework
-        working-directory: ios/zedscan
-        env:
-          IPHONEOS_DEPLOYMENT_TARGET: ${{ env.IOS_VERSION }}
-        run: |
-          set -e
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-          for t in aarch64-apple-ios aarch64-apple-ios-sim; do
-            cargo build --release --locked --target "$t"
-            n=$(nm -gU "target/$t/release/libzedscan_ios.a" 2>/dev/null | grep -c ' T _zedscan_' || true)
-            [ "$n" -ge 7 ] || { echo "::error::$t exports $n scanner functions"; exit 1; }
-          done
-          out="$GITHUB_WORKSPACE/out/ios"
-          rm -rf "$out/ZedScan.xcframework"
-          xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/release/libzedscan_ios.a -headers include \
-            -library target/aarch64-apple-ios-sim/release/libzedscan_ios.a -headers include \
-            -output "$out/ZedScan.xcframework"
-          ( cd "$out" && ditto -c -k --sequesterRsrc --keepParent ZedScan.xcframework ZedScan.xcframework.zip )
-          ls -l "$out"
+        run: ./scripts/build-zedscan-ios.sh
       - uses: actions/upload-artifact@v7
         with:
           name: ios-hev-zedscan

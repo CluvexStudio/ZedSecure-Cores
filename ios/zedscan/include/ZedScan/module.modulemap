@@ -1,4 +1,0 @@
-module ZedScan {
-    header "zedscan.h"
-    export *
-}

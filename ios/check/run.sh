@@ -16,15 +16,15 @@ build() {
   local sdk=$1 slice=$2 target=$3 out=$4
   mkdir -p "$out/Frameworks"
   xcrun --sdk "$sdk" clang -target "$target" -fobjc-arc -fmodules -O1 \
-    -F "$FW/Zedcore.xcframework/$slice" -F "$FW/Tor.xcframework/$slice" \
-    -I "$FW/HevSocks5Tunnel.xcframework/$slice/Headers" -I "$FW/ZedScan.xcframework/$slice/Headers" \
+    -F "$FW/Zedcore.xcframework/$slice" -F "$FW/Tor.xcframework/$slice" -F "$FW/ZedScan.xcframework/$slice" \
+    -I "$FW/HevSocks5Tunnel.xcframework/$slice/Headers" \
     "$HERE/main.m" \
-    -framework Zedcore -framework Tor \
+    -framework Zedcore -framework Tor -framework ZedScan \
     "$FW/HevSocks5Tunnel.xcframework/$slice/libhev-socks5-tunnel.a" \
-    "$FW/ZedScan.xcframework/$slice/libzedscan_ios.a" \
     "${LINK[@]}" -Wl,-dead_strip -Wl,-rpath,@executable_path/Frameworks -o "$out/zedcheck"
-  cp -R "$FW/Tor.xcframework/$slice/Tor.framework" "$out/Frameworks/"
+  cp -R "$FW/Tor.xcframework/$slice/Tor.framework" "$FW/ZedScan.xcframework/$slice/ZedScan.framework" "$out/Frameworks/"
   codesign -s - -f "$out/Frameworks/Tor.framework"
+  codesign -s - -f "$out/Frameworks/ZedScan.framework"
   codesign -s - -f "$out/zedcheck"
   ls -l "$out/zedcheck"
 }

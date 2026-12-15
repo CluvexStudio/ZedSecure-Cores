@@ -18,7 +18,7 @@ int main(int argc, char *argv[]) {
         char *scanner = zedscan_version();
         printf("zedscan %s\n", scanner);
         zedscan_string_free(scanner);
-        printf("hev %s\n", hev_socks5_tunnel_main_from_str != NULL ? "linked" : "missing");
+        printf("hev %s\n", &hev_socks5_tunnel_main_from_str != NULL ? "linked" : "missing");
 
         NSError *error = nil;
         NSString *state = [NSTemporaryDirectory() stringByAppendingPathComponent:@"zedcheck-pt"];

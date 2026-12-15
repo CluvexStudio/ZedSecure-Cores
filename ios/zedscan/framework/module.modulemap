@@ -1,0 +1,4 @@
+framework module ZedScan {
+    umbrella header "zedscan.h"
+    export *
+}
