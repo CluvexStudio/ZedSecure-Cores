@@ -39,7 +39,7 @@ xcodebuild -create-xcframework \
   -library "$WORK/ios-arm64-simulator/libhev-socks5-tunnel.a" -headers "$WORK/include" \
   -output "$OUT/HevSocks5Tunnel.xcframework"
 for slice in ios-arm64 ios-arm64-simulator; do
-  nm "$WORK/$slice/libhev-socks5-tunnel.a" 2>/dev/null | grep -q ' T _hev_socks5_tunnel_main_from_str' || { echo "$slice hev has no hev_socks5_tunnel_main_from_str" >&2; exit 1; }
+  [ "$(nm "$WORK/$slice/libhev-socks5-tunnel.a" 2>/dev/null | grep -c ' T _hev_socks5_tunnel_main_from_str')" -ge 1 ] || { echo "$slice hev has no hev_socks5_tunnel_main_from_str" >&2; exit 1; }
 done
 ( cd "$OUT" && rm -f HevSocks5Tunnel.xcframework.zip && ditto -c -k --sequesterRsrc --keepParent HevSocks5Tunnel.xcframework HevSocks5Tunnel.xcframework.zip )
 ls -l "$OUT"

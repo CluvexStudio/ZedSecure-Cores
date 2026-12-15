@@ -80,7 +80,7 @@ slice() {
   exported="$(nm -gU "$fw/Tor" | awk '{print $NF}' | sort | tr '\n' ' ')"
   echo ">>> $name exports: $exported"
   for sym in $(cat "$ROOT/ios/tor/exports.txt"); do
-    echo " $exported " | grep -q " $sym " || { echo "$name Tor does not export $sym" >&2; exit 1; }
+    grep -q " $sym " <<< " $exported " || { echo "$name Tor does not export $sym" >&2; exit 1; }
   done
   [ "$(nm -gU "$fw/Tor" | awk '{print $NF}' | grep -vc '^_tor_')" = 0 ] || { echo "$name Tor exports more than the tor API" >&2; exit 1; }
   grep -aq -- '--fake-hosts' "$fw/Tor" || { echo "$name Tor was built without the fake SNI patch" >&2; exit 1; }

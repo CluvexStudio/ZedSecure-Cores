@@ -68,12 +68,6 @@ for dep in $FORCED_DEPS; do
   fi
 done
 
-go list -m "$PT/lyrebird" "$PT/conjure" "$PT/snowflake/v2" github.com/refraction-networking/conjure github.com/sagernet/gomobile
-
-[ "${PREPARE_ONLY:-0}" = 1 ] && exit 0
-
-( cd "$(mktemp -d)" && GOFLAGS= go install "github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION" "github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION" )
-
 SINGBOX_VERSION="$(go list -m -f '{{.Version}}' github.com/sagernet/sing-box | sed 's/^v//')"
 TAGS="$(paste -sd, "$ROOT/singbox-tags.txt"),with_low_memory,grpcnotrace"
 LDFLAGS="-checklinkname=0 -s -w -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -X github.com/sagernet/sing-box/constant.Version=$SINGBOX_VERSION"
@@ -87,6 +81,16 @@ PACKAGES=(
   masterdnsvpn-go/mobile
 )
 
+go list -m "$PT/lyrebird" "$PT/conjure" "$PT/snowflake/v2" github.com/refraction-networking/conjure github.com/sagernet/gomobile
+
+for extra in "" ",iossimulator"; do
+  CGO_ENABLED=1 GOOS=ios GOARCH=arm64 go list -deps -tags "$TAGS$extra" "${PACKAGES[@]}" > /dev/null
+done
+
+[ "${PREPARE_ONLY:-0}" = 1 ] && exit 0
+
+( cd "$(mktemp -d)" && GOFLAGS= go install "github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION" "github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION" )
+
 mkdir -p "$OUT"
 rm -rf "$OUT/Zedcore.xcframework"
 echo ">>> gomobile bind $TARGETS with $(go version)"
@@ -98,7 +102,7 @@ done
 headers="$(find "$OUT/Zedcore.xcframework/ios-arm64" -name '*.objc.h' -exec basename {} \; | sort | tr '\n' ' ')"
 echo ">>> headers: $headers"
 for h in Libv2ray Zedios Libbox Psi Zeddns Mobile; do
-  echo "$headers" | grep -q "$h.objc.h" || { echo "Zedcore.xcframework has no $h.objc.h" >&2; exit 1; }
+  grep -q "$h.objc.h" <<< "$headers" || { echo "Zedcore.xcframework has no $h.objc.h" >&2; exit 1; }
 done
 ( cd "$OUT" && rm -f Zedcore.xcframework.zip && ditto -c -k --sequesterRsrc --keepParent Zedcore.xcframework Zedcore.xcframework.zip )
 ls -l "$OUT"
