@@ -101,7 +101,7 @@ for slice in ios-arm64 ios-arm64-simulator; do
 done
 headers="$(find "$OUT/Zedcore.xcframework/ios-arm64" -name '*.objc.h' -exec basename {} \; | sort | tr '\n' ' ')"
 echo ">>> headers: $headers"
-for h in Libv2ray Zedios Libbox Psi Zeddns Mobile; do
+for h in Libv2ray Zedios Libbox Psi Zeddns Masterdns; do
   grep -q "$h.objc.h" <<< "$headers" || { echo "Zedcore.xcframework has no $h.objc.h" >&2; exit 1; }
 done
 ( cd "$OUT" && rm -f Zedcore.xcframework.zip && ditto -c -k --sequesterRsrc --keepParent Zedcore.xcframework Zedcore.xcframework.zip )
