@@ -3,6 +3,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FW="$(cd "${1:?folder with the unpacked xcframeworks}" && pwd)"
+MODE="${2:-run}"
 IOS_VERSION="${IOS_VERSION:-15.0}"
 WORK="${WORK:-$(mktemp -d)}"
 LINK=(-lresolv -lz
@@ -21,7 +22,7 @@ build() {
     -framework Zedcore -framework Tor \
     "$FW/HevSocks5Tunnel.xcframework/$slice/libhev-socks5-tunnel.a" \
     "$FW/ZedScan.xcframework/$slice/libzedscan_ios.a" \
-    "${LINK[@]}" -Wl,-rpath,@executable_path/Frameworks -o "$out/zedcheck"
+    "${LINK[@]}" -Wl,-dead_strip -Wl,-rpath,@executable_path/Frameworks -o "$out/zedcheck"
   cp -R "$FW/Tor.xcframework/$slice/Tor.framework" "$out/Frameworks/"
   codesign -s - -f "$out/Frameworks/Tor.framework"
   codesign -s - -f "$out/zedcheck"
@@ -31,6 +32,7 @@ build() {
 build iphoneos ios-arm64 "arm64-apple-ios$IOS_VERSION" "$WORK/device"
 build iphonesimulator ios-arm64-simulator "arm64-apple-ios$IOS_VERSION-simulator" "$WORK/simulator"
 echo ">>> the device and simulator slices both link"
+[ "$MODE" = link ] && exit 0
 
 device="$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
