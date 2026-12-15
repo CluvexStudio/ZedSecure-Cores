@@ -29,7 +29,7 @@ func startConjure(stateDir string) (net.Listener, error) {
 		if conjureErr = os.MkdirAll(dir, 0o700); conjureErr != nil {
 			return
 		}
-		_, conjureErr = assets.AssetsSetDir(dir)
+		_, _ = assets.AssetsSetDir(dir)
 		tapdance.SetLoggerOutput(io.Discard)
 	})
 	if conjureErr != nil {

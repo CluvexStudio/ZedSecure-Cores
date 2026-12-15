@@ -68,6 +68,18 @@ for dep in $FORCED_DEPS; do
   fi
 done
 
+RO_MODULE="github.com/refraction-networking/obfs4"
+RO_VERSION="$(go list -m -f '{{.Version}}' "$RO_MODULE")"
+RO_SRC="$(go mod download -json "$RO_MODULE@$RO_VERSION" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$/\1/p')"
+RO_DIR="$ROOT/reference/refraction-obfs4"
+rm -rf "$RO_DIR"
+cp -r "$RO_SRC" "$RO_DIR"
+chmod -R u+w "$RO_DIR"
+sed -i.orig 's/biasCmdArg = "obfs4-distBias"/biasCmdArg = "conjure-obfs4-distBias"/' "$RO_DIR/transports/obfs4/obfs4.go"
+rm -f "$RO_DIR/transports/obfs4/obfs4.go.orig"
+grep -q '"conjure-obfs4-distBias"' "$RO_DIR/transports/obfs4/obfs4.go" || { echo "could not rename the obfs4-distBias flag of $RO_MODULE" >&2; exit 1; }
+go mod edit -replace "$RO_MODULE=../../reference/refraction-obfs4"
+
 SINGBOX_VERSION="$(go list -m -f '{{.Version}}' github.com/sagernet/sing-box | sed 's/^v//')"
 TAGS="$(paste -sd, "$ROOT/singbox-tags.txt"),with_low_memory,grpcnotrace"
 LDFLAGS="-checklinkname=0 -s -w -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -X github.com/sagernet/sing-box/constant.Version=$SINGBOX_VERSION"
