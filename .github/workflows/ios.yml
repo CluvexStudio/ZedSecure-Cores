@@ -11,6 +11,14 @@ on:
         description: Take the frameworks from this earlier run instead of building them
         type: string
         default: ""
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+      reuse_run:
+        type: string
+        default: ""
   push:
     branches: [main]
     paths:
@@ -51,6 +59,9 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
+        with:
+          repository: CluvexStudio/ZedSecure-Cores
+          ref: ${{ github.repository == 'CluvexStudio/ZedSecure-Cores' && github.sha || 'main' }}
       - name: Every engine at its pinned commit
         run: ./scripts/fetch.sh
       - uses: actions/setup-go@v7
@@ -68,6 +79,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        with:
+          repository: CluvexStudio/ZedSecure-Cores
+          ref: ${{ github.repository == 'CluvexStudio/ZedSecure-Cores' && github.sha || 'main' }}
       - name: Tor with fake SNI as Tor.xcframework
         run: ./scripts/build-tor-ios.sh
       - uses: actions/upload-artifact@v7
@@ -79,6 +93,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          repository: CluvexStudio/ZedSecure-Cores
+          ref: ${{ github.repository == 'CluvexStudio/ZedSecure-Cores' && github.sha || 'main' }}
       - name: hev-socks5-tunnel as HevSocks5Tunnel.xcframework
         run: ./scripts/build-hev-ios.sh
       - name: The DNS scanner as ZedScan.xcframework
@@ -98,6 +115,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          repository: CluvexStudio/ZedSecure-Cores
+          ref: ${{ github.repository == 'CluvexStudio/ZedSecure-Cores' && github.sha || 'main' }}
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -119,6 +139,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          repository: CluvexStudio/ZedSecure-Cores
+          ref: ${{ github.repository == 'CluvexStudio/ZedSecure-Cores' && github.sha || 'main' }}
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -138,6 +161,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          repository: CluvexStudio/ZedSecure-Cores
+          ref: ${{ github.repository == 'CluvexStudio/ZedSecure-Cores' && github.sha || 'main' }}
       - uses: actions/download-artifact@v8
         with:
           path: dist
