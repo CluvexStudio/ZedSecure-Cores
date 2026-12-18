@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/proxy"
+
 	"gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird/common/socks5"
 	"gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird/transports"
 	"gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird/transports/base"
@@ -22,7 +24,29 @@ var (
 	ptInitErr   error
 	ptListeners []net.Listener
 	ptPorts     string
+	ptUpstream  string
 )
+
+func SetTransportUpstream(address string) {
+	ptMu.Lock()
+	ptUpstream = address
+	ptMu.Unlock()
+}
+
+func transportDial() base.DialFunc {
+	ptMu.Lock()
+	upstream := ptUpstream
+	ptMu.Unlock()
+	direct := &net.Dialer{Timeout: 30 * time.Second}
+	if upstream == "" {
+		return direct.Dial
+	}
+	through, err := proxy.SOCKS5("tcp", upstream, nil, direct)
+	if err != nil {
+		return func(string, string) (net.Conn, error) { return nil, err }
+	}
+	return through.Dial
+}
 
 func StartTransports(stateDir string) (string, error) {
 	ptMu.Lock()
@@ -111,8 +135,7 @@ func handleTransport(factory base.ClientFactory, conn net.Conn) {
 		_ = req.Reply(socks5.ReplyGeneralFailure)
 		return
 	}
-	dialer := &net.Dialer{Timeout: 30 * time.Second}
-	remote, err := factory.Dial("tcp", req.Target, dialer.Dial, args)
+	remote, err := factory.Dial("tcp", req.Target, transportDial(), args)
 	if err != nil {
 		_ = req.Reply(socks5.ErrorToReplyCode(err))
 		return
