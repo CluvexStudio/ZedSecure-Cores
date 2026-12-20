@@ -37,14 +37,22 @@ jobs:
           set -e
           sudo apt-get install -y ninja-build >/dev/null
           rustup target add ${{ matrix.target }}
-          cargo install cargo-ndk --locked
-          export ANDROID_NDK_HOME=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
-          echo "NDK $ANDROID_NDK_HOME"
+          ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+          tc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          sysroot="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          clang="${{ matrix.clang }}24"
+          env_triple=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
           under=$(echo "${{ matrix.target }}" | tr '-' '_')
-          export "BORING_BSSL_RUST_CPPLIB_${under}=static:-bundle=c++"
-          export "BINDGEN_EXTRA_CLANG_ARGS_${under}=--target=${{ matrix.clang }}24 --sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
-          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked --bin aether
+          echo "NDK $ndk, clang $clang"
+          env ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk" \
+            "CARGO_TARGET_${env_triple}_LINKER=$tc/$clang-clang" \
+            "CARGO_TARGET_${env_triple}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384" \
+            "CC_${under}=$tc/clang" "CXX_${under}=$tc/clang++" \
+            "CFLAGS_${under}=--target=$clang" "CXXFLAGS_${under}=--target=$clang" \
+            "AR_${under}=$tc/llvm-ar" \
+            "BINDGEN_EXTRA_CLANG_ARGS_${under}=--target=$clang --sysroot=$sysroot" \
+            "BORING_BSSL_RUST_CPPLIB_${under}=static:-bundle=c++" \
+            cargo build --release --locked --target ${{ matrix.target }} --bin aether
           bin="target/${{ matrix.target }}/release/aether"
           file "$bin"
           needed=$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
