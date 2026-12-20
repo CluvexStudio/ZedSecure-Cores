@@ -3,6 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 wanted="$*"
 while read -r path url rev; do
+  rev="${rev%$'\r'}"
   case "$path" in ''|\#*) continue ;; esac
   if [ -n "$wanted" ]; then
     keep=0
