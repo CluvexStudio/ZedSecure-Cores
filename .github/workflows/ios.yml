@@ -99,8 +99,24 @@ jobs:
             out/ios/ZedScan.xcframework.zip
           retention-days: 7
 
+  aether:
+    if: ${{ !inputs.reuse_run }}
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: CluvexStudio/ZedSecure-Cores
+          ref: ${{ github.repository == 'CluvexStudio/ZedSecure-Cores' && github.sha || 'main' }}
+      - name: Aether at its pinned commit
+        run: ./scripts/fetch.sh vendor/aether
+      - name: The Aether WARP core as Aether.xcframework
+        run: ./scripts/build-aether-ios.sh
+      - uses: actions/upload-artifact@v7
+        with: { name: ios-aether, path: out/ios/Aether.xcframework.zip, retention-days: 7 }
+
   link:
-    needs: [zedcore, tor, hev-zedscan]
+    needs: [zedcore, tor, hev-zedscan, aether]
     if: ${{ !cancelled() && !failure() }}
     runs-on: macos-26-intel
     timeout-minutes: 30

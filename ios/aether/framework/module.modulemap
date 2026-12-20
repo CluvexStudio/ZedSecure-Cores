@@ -1,0 +1,4 @@
+framework module Aether {
+    umbrella header "aether.h"
+    export *
+}
