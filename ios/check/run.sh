@@ -73,7 +73,7 @@ cat "$log"
 echo ">>> a request through xray in the simulator answered $code"
 [ "$code" = 204 ] || { echo "no traffic went through xray in the simulator" >&2; exit 1; }
 echo ">>> a request through Aether (WARP over MASQUE) in the simulator answered $warp"
-grep -q '^aether 2\.' "$log" || { echo "the Aether core is not linked" >&2; exit 1; }
+grep -q '^aether {"version":"2\.' "$log" || { echo "the Aether core is not linked" >&2; exit 1; }
 grep -qE '^accel (repaired=\[aes\+gcm|.*already=\[aes)' "$log" || { echo "hardware AES is off" >&2; exit 1; }
 grep -q '^pt {.*"obfs4"' "$log" || { echo "the bridge listeners did not start" >&2; exit 1; }
 grep -q '^pt {.*"conjure"' "$log" || { echo "the conjure listener did not start" >&2; exit 1; }
