@@ -6,3 +6,4 @@ reference/sing-openvpn          https://github.com/CluvexStudio/sing-openvpn.git
 reference/MasterDnsVPN          https://github.com/CluvexStudio/MasterDnsVPN.git          50b447bc41e6c930a0027507a1a9f492b6fc63b9
 reference/vaydns                https://github.com/anonvector/vaydns.git                  a0ff70110d5e96686ab8f4c8e1c44cd09be07a75
 reference/amneziawg-go          https://github.com/amnezia-vpn/amneziawg-go.git           08fe3d33bbb116be09a6183d02609311b8b0c9e8
+vendor/aether                   https://github.com/CluvexStudio/Aether.git                7c37ea50b6c6e729772a449b53c22b53cbc03511

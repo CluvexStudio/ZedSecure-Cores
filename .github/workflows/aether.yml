@@ -1,0 +1,198 @@
+name: aether
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the binaries as a release
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aether
+  cancel-in-progress: false
+
+jobs:
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { abi: arm64-v8a, target: aarch64-linux-android }
+          - { abi: armeabi-v7a, target: armv7-linux-androideabi }
+          - { abi: x86, target: i686-linux-android }
+          - { abi: x86_64, target: x86_64-linux-android }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Aether at its pinned commit
+        run: ./scripts/fetch.sh vendor/aether
+      - name: Aether as the executable the Android app starts
+        working-directory: vendor/aether/aether
+        run: |
+          set -e
+          sudo apt-get install -y ninja-build >/dev/null
+          rustup target add ${{ matrix.target }}
+          cargo install cargo-ndk --locked
+          export ANDROID_NDK_HOME=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+          echo "NDK $ANDROID_NDK_HOME"
+          under=$(echo "${{ matrix.target }}" | tr '-' '_')
+          export "BORING_BSSL_RUST_CPPLIB_${under}=static:-bundle=c++"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+          cargo ndk -t ${{ matrix.abi }} --platform 24 build --release --locked --bin aether
+          bin="target/${{ matrix.target }}/release/aether"
+          file "$bin"
+          needed=$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
+          echo "NEEDED: $needed"
+          if grep -qw 'libc++_shared.so' <<< "$needed"; then echo "::error::${{ matrix.abi }} needs libc++_shared.so"; exit 1; fi
+          [ "$(readelf -h "$bin" | awk '/Type:/{print $2}')" = DYN ] || { echo "::error::${{ matrix.abi }} is not PIE"; exit 1; }
+          aligns=$(readelf -lW "$bin" | awk '/LOAD/{print $NF}' | sort -u)
+          if echo "$aligns" | grep -qv '^0x4000$'; then echo "::error::${{ matrix.abi }} is not 16 KB aligned"; exit 1; fi
+          if readelf -d "$bin" | grep -qE '\(RELR\)|0x0*6fffe000 '; then echo "::error::${{ matrix.abi }} uses RELR relocations, which Android 7 and 8 cannot load"; exit 1; fi
+          mkdir -p out "$GITHUB_WORKSPACE/dist"
+          cp "$bin" out/libaether.so
+          ( cd out && zip -q -X "$GITHUB_WORKSPACE/dist/aether-android-${{ matrix.abi }}.zip" libaether.so )
+          ls -l out "$GITHUB_WORKSPACE/dist"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aether-android-${{ matrix.abi }}
+          path: dist/*
+          retention-days: 7
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, name: aether-linux }
+          - { target: aarch64-unknown-linux-musl, name: aether-linux-arm64 }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUST_LIBC_UNSTABLE_MUSL_V1_2_3: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Aether at its pinned commit
+        run: ./scripts/fetch.sh vendor/aether
+      - name: musl cross compilers with the kernel headers BoringSSL needs
+        run: |
+          set -e
+          sudo apt-get update >/dev/null && sudo apt-get install -y ninja-build rsync >/dev/null
+          curl -fsSL https://github.com/AmanoTeam/musl-gcc-cross/releases/download/gcc-15/x86_64-unknown-linux-gnu.tar.xz -o /tmp/musl-cross.tar.xz
+          sudo mkdir -p /opt/musl-cross
+          sudo tar -C /opt/musl-cross --strip-components=1 -xJf /tmp/musl-cross.tar.xz
+          curl -fsSL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz -o /tmp/linux.tar.xz
+          mkdir -p /tmp/ksrc && tar -C /tmp/ksrc --strip-components=1 -xf /tmp/linux.tar.xz
+          for inc in /opt/musl-cross/x86_64-unknown-linux-musl/include /opt/musl-cross/aarch64-unknown-linux-musl/include; do
+            case "$inc" in *aarch64*) karch=arm64 ;; *) karch=x86 ;; esac
+            make -s -C /tmp/ksrc ARCH=$karch INSTALL_HDR_PATH=/tmp/hdr-$karch headers_install
+            sudo cp -rn /tmp/hdr-$karch/include/. "$inc/"
+          done
+      - name: A static Aether for Linux
+        working-directory: vendor/aether/aether
+        run: |
+          set -e
+          t=${{ matrix.target }}
+          under=$(echo "$t" | tr '-' '_')
+          prefix=/opt/musl-cross/bin/$t
+          export "CARGO_TARGET_${under^^}_LINKER=$prefix-gcc"
+          export "CC_${under}=$prefix-gcc" "CXX_${under}=$prefix-g++" "AR_${under}=$prefix-ar"
+          export "BINDGEN_EXTRA_CLANG_ARGS_${under}=--target=$t --sysroot=/opt/musl-cross/$t"
+          rustup target add "$t"
+          cargo build --release --locked --bin aether --target "$t"
+          bin="target/$t/release/aether"
+          file "$bin"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$bin" "$GITHUB_WORKSPACE/dist/${{ matrix.name }}"
+          cp ../LICENSE "$GITHUB_WORKSPACE/dist/aether-LICENSE.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          retention-days: 7
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, name: aether-windows.exe }
+          - { target: aarch64-pc-windows-msvc, name: aether-windows-arm64.exe }
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Aether at its pinned commit
+        shell: bash
+        run: ./scripts/fetch.sh vendor/aether
+      - uses: ilammy/setup-nasm@v1
+      - name: Aether for Windows with the C runtime linked in
+        working-directory: vendor/aether/aether
+        shell: bash
+        env:
+          CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          set -e
+          export PATH="/c/Program Files/LLVM/bin:$PATH"
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --bin aether --target ${{ matrix.target }}
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp target/${{ matrix.target }}/release/aether.exe "$GITHUB_WORKSPACE/dist/${{ matrix.name }}"
+          ls -l "$GITHUB_WORKSPACE/dist"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          retention-days: 7
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, arch: arm64 }
+          - { target: x86_64-apple-darwin, arch: x86_64 }
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Aether at its pinned commit
+        run: ./scripts/fetch.sh vendor/aether
+      - name: Aether for macOS
+        working-directory: vendor/aether/aether
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+        run: |
+          set -e
+          command -v cmake >/dev/null || brew install cmake
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --bin aether --target ${{ matrix.target }}
+          bin="target/${{ matrix.target }}/release/aether"
+          file "$bin"
+          minos=$(otool -l "$bin" | awk '/LC_BUILD_VERSION/{f=1} f&&$1=="minos"{print $2; exit}')
+          echo "minimum macOS: $minos"
+          [ "$minos" = "12.0" ] || { echo "::error::aether needs macOS $minos, not 12.0"; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$bin" "$GITHUB_WORKSPACE/dist/aether-macos-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aether-macos-${{ matrix.arch }}
+          path: dist/*
+          retention-days: 7
+
+  publish:
+    needs: [android, linux, windows, macos]
+    if: ${{ !cancelled() && !failure() && inputs.publish }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/publish.sh "aether-r${{ github.run_number }}" dist
