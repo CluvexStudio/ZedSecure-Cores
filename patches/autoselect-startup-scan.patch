@@ -1,0 +1,115 @@
+--- a/proxy/autoselect/group.go
++++ b/proxy/autoselect/group.go
+@@ -46,6 +46,7 @@
+ 	byTag             map[string]*member
+ 	membersResolvedAt time.Time
+ 	selected          *member
++	initialScanDone   bool // latched after every member has completed its first probe
+ 	pinned            string
+ 	graceStart        time.Time
+ 	lastSwitch        time.Time
+@@ -258,6 +259,10 @@
+ 			return m
+ 		}
+ 	}
++	// During the first sweep, keep the first usable selection stable. Once every
++	// member has returned its first probe result, the normal ranking policy runs
++	// and can move to the best member exactly once.
++	scanComplete := g.initialScanDone || g.completeInitialScanLocked()
+ 	cur := g.selected
+ 	best := g.bestAliveLocked(now)
+ 	switch {
+@@ -273,7 +278,7 @@
+ 			pick = g.firstUsableLocked(nil)
+ 		}
+ 		g.setSelectedLocked(pick, reasonStartup, now)
+-	case cur.state == stateDead || cur.state == stateSuspect:
++	case cur.state == stateDead || (cur.state == stateSuspect && scanComplete):
+ 		if best != nil && best != cur {
+ 			g.setSelectedLocked(best, reasonFailover, now)
+ 		} else if cur.state == stateDead {
+@@ -283,7 +288,7 @@
+ 				g.setSelectedLocked(alt, reasonFailover, now)
+ 			}
+ 		}
+-	case best != nil && best != cur && g.shouldPreferLocked(cur, best, now):
++	case scanComplete && best != nil && best != cur && g.shouldPreferLocked(cur, best, now):
+ 		reason := reasonFaster
+ 		if _, ok := cur.score(now); !ok {
+ 			reason = reasonStartup
+@@ -294,6 +299,22 @@
+ 		g.setSelectedLocked(best, reason, now)
+ 	}
+ 	return g.selected
++}
++
++// completeInitialScanLocked latches completion of the startup sweep. A member is
++// considered checked only after its first probe has completed; merely being selected
++// by real traffic is not enough because that provides no comparable latency sample.
++func (g *Group) completeInitialScanLocked() bool {
++	if g.initialScanDone || len(g.members) == 0 {
++		return g.initialScanDone
++	}
++	for _, m := range g.members {
++		if m.lastProbeAt.IsZero() {
++			return false
++		}
++	}
++	g.initialScanDone = true
++	return true
+ }
+ 
+ // shouldPreferLocked is the hysteresis: a working selection is only replaced by a member that is
+--- a/proxy/autoselect/monitor.go
++++ b/proxy/autoselect/monitor.go
+@@ -46,7 +46,7 @@
+ 		if m.probing || now.Before(m.nextProbeAt) {
+ 			continue
+ 		}
+-		if m == g.selected && m.state == stateAlive &&
++		if m == g.selected && m.state == stateAlive && !m.lastProbeAt.IsZero() &&
+ 			(now.Sub(m.lastPassiveOK) < g.cfg.activeInterval || now.Sub(m.lastBytesAt) < g.cfg.activeInterval) {
+ 			// Real traffic already proved it works; a probe would add nothing but bytes.
+ 			m.nextProbeAt = now.Add(g.cfg.activeInterval)
+--- a/proxy/autoselect/integration_test.go
++++ b/proxy/autoselect/integration_test.go
+@@ -319,6 +319,39 @@
+ 	}
+ }
+ 
++func TestStartupKeepsFirstSelectionUntilInitialSweepCompletes(t *testing.T) {
++	m0 := newFakeSocks(t, "ok", 120*time.Millisecond)
++	m1 := newFakeSocks(t, "ok", time.Millisecond)
++	m2 := newFakeSocks(t, "blackhole", 0)
++	r := newRig(t, `"initial":"m0"`, m0, m1, m2)
++
++	// Establish the configured first member as the live connection before the
++	// other members finish their first probes.
++	got, _, err := r.exchange(clientHello, 4*time.Second)
++	if err != nil || !bytes.Equal(got, clientHello) {
++		t.Fatalf("initial exchange through m0: %v", err)
++	}
++
++	mid := r.waitFor("m1 measured while m2 is still being checked", 3*time.Second, func(s autoselect.GroupStatus) bool {
++		return s.Selected == "m0" && member(s, "m1").Samples > 0 && m2.accepts.Load() > 0 &&
++			member(s, "m2").State == "unknown"
++	})
++	if mid.Switches != 1 {
++		t.Fatalf("selection switched during initial sweep: switches=%d events=%+v", mid.Switches, mid.Events)
++	}
++
++	final := r.waitFor("initial sweep completion and final best member", 5*time.Second, func(s autoselect.GroupStatus) bool {
++		return s.Selected == "m1" && member(s, "m2").State == "dead"
++	})
++	if final.Switches != 2 {
++		t.Fatalf("want one startup selection and one final switch, got %d events=%+v", final.Switches, final.Events)
++	}
++	last := final.Events[len(final.Events)-1]
++	if last.From != "m0" || last.To != "m1" || last.Reason != "faster" {
++		t.Fatalf("final selection event = %+v, want one faster switch m0 -> m1", last)
++	}
++}
++
+ func TestHedgesOffADeadSelectionAndFailsOver(t *testing.T) {
+ 	m0 := newFakeSocks(t, "ok", 2*time.Millisecond)
+ 	m1 := newFakeSocks(t, "ok", 30*time.Millisecond)

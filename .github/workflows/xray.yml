@@ -8,6 +8,8 @@ on:
       - pins.txt
       - singbox-tags.txt
       - scripts/fetch.sh
+      - scripts/apply-autoselect-patch.sh
+      - patches/autoselect-startup-scan.patch
       - .github/workflows/xray.yml
 
 permissions:
@@ -26,6 +28,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./scripts/fetch.sh vendor/xray-core reference/amneziawg-go reference/sing-openvpn
+      - name: Apply Auto Select startup-scan fix
+        run: ./scripts/apply-autoselect-patch.sh
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27.5"
@@ -71,6 +75,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./scripts/fetch.sh vendor/xray-core reference/amneziawg-go reference/sing-openvpn
+      - name: Apply Auto Select startup-scan fix
+        run: ./scripts/apply-autoselect-patch.sh
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27.5"
